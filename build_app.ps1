@@ -90,8 +90,12 @@ if ($Mode -eq "onedir") {
 $runtimeBackupRoot = $null
 if ($Mode -eq "onedir") {
     $runtimeRoot = Join-Path $distDir "TravelportAuto"
+    # Files the app writes or the user edits next to the exe; a rebuild must
+    # not wipe them. config.json there holds the user's settings (the exe only
+    # recreates it from the bundled default when it is missing).
     $runtimeItems = @(
         "data",
+        "config.json",
         "commands.txt",
         "preferences.json",
         "_tpa_update_state.txt",

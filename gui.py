@@ -585,6 +585,7 @@ class TravelportGUI:
             ("speed_var", "speed"),
             ("route_var", "route"),
             ("airline_var", "airline"),
+            ("class_airlines_var", "class_airlines"),
             ("limit_var", "limit"),
             ("fs_dates_var", "fs_dates"),
         ]:
@@ -619,6 +620,7 @@ class TravelportGUI:
                 "speed": self.speed_var.get(),
                 "route": self.route_var.get(),
                 "airline": self.airline_var.get(),
+                "class_airlines": self.class_airlines_var.get(),
                 "limit": self.limit_var.get(),
                 "fs_dates": self.fs_dates_var.get(),
                 "checkpoint": self.checkpoint_var.get(),
@@ -965,6 +967,40 @@ class TravelportGUI:
             ftax_cb,
             "Also extract FTAX rules for the airports in this run and add\n"
             "them to the fare report (slower).",
+        )
+
+        class_label = tk.Label(
+            g_only_flags,
+            text="Fare By Class airlines:",
+            bg=self.C_BG,
+            font=("Segoe UI", 9),
+        )
+        class_label.pack(anchor="w", pady=(6, 0))
+        self.class_airlines_var = tk.StringVar()
+        class_row = tk.Frame(g_only_flags, bg=self.C_BG)
+        class_row.pack(fill="x")
+        ttk.Entry(class_row, textvariable=self.class_airlines_var).pack(
+            side="left", fill="x", expand=True
+        )
+        ttk.Button(
+            class_row,
+            text="Pick…",
+            width=6,
+            command=lambda: self._open_picker("class_airlines"),
+        ).pack(side="left", padx=(4, 0))
+        tk.Label(
+            g_only_flags,
+            text="e.g. BS,BG  (blank = all; change later in Excel)",
+            bg=self.C_BG,
+            fg="#999",
+            font=("Segoe UI", 7, "italic"),
+        ).pack(anchor="w")
+        _Tooltip(
+            class_label,
+            "Airlines shown on the report's Fare By Class sheet.\n"
+            "From Dhaka in USD, to Dhaka in the origin's currency.\n"
+            "Every airline is still in the sheet: use the Airline filter\n"
+            "in Excel to change the pick after the run.",
         )
 
         # ── Group 5: Compare against (hidden in Currency / Manual) ──────
@@ -1360,7 +1396,10 @@ class TravelportGUI:
             domestic = ["DAC"]
         routes, airlines = _gs.configured_choices(commands, tuple(domestic))
         items = routes if kind == "routes" else airlines
-        target = self.route_var if kind == "routes" else self.airline_var
+        target = {
+            "routes": self.route_var,
+            "class_airlines": self.class_airlines_var,
+        }.get(kind, self.airline_var)
         if not items:
             messagebox.showinfo("Pick", "No routes configured in commands.txt yet.")
             return
@@ -1374,11 +1413,10 @@ class TravelportGUI:
         dlg.geometry("360x480")
         tk.Label(
             dlg,
-            text=(
-                "Tick the routes to run (blank = all)."
-                if kind == "routes"
-                else "Tick the airlines to run (blank = all)."
-            ),
+            text={
+                "routes": "Tick the routes to run (blank = all).",
+                "class_airlines": "Tick the airlines for Fare By Class (blank = all).",
+            }.get(kind, "Tick the airlines to run (blank = all)."),
             bg=self.C_BG,
             fg=self.C_NAVY,
             font=("Segoe UI", 9, "bold"),
@@ -1429,6 +1467,7 @@ class TravelportGUI:
             "speed": self.speed_var.get(),
             "route": self.route_var.get(),
             "airline": self.airline_var.get(),
+            "class_airlines": self.class_airlines_var.get(),
             "limit": self.limit_var.get(),
             "fs_dates": self.fs_dates_var.get(),
             "fare_scope": self.fare_scope_var.get(),
@@ -1443,6 +1482,7 @@ class TravelportGUI:
             ("speed", self.speed_var),
             ("route", self.route_var),
             ("airline", self.airline_var),
+            ("class_airlines", self.class_airlines_var),
             ("limit", self.limit_var),
             ("fs_dates", self.fs_dates_var),
             ("fare_scope", self.fare_scope_var),
@@ -3227,6 +3267,11 @@ class TravelportGUI:
             ),
             airline=None if (is_tax or is_baggage or pairs) else airline_filter,
             pairs=pairs,
+            class_airlines=(
+                self.class_airlines_var.get().strip() or None
+                if mode in ("fare", "quickpaste")
+                else None
+            ),
             update_report=overrides.get("update_report"),
             limit=0 if pairs else limit,
             fs_dates=self.fs_dates_var.get().strip() or None,

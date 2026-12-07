@@ -4,6 +4,17 @@ from exceptions import ConfigurationError, ValidationError
 from validators import validate_airline_code, validate_route
 
 
+def parse_airline_list(text) -> tuple[str, ...]:
+    """Parse "bs, BG" into ("BS", "BG"): validated, uppercase, no repeats.
+
+    Also accepts an already-parsed list or tuple of codes.
+    Raises ValidationError for a code that is not a 2-character airline code.
+    """
+    raw_codes = text if isinstance(text, (list, tuple)) else str(text or "").split(",")
+    codes = (validate_airline_code(raw) for raw in raw_codes if str(raw).strip())
+    return tuple(dict.fromkeys(codes))
+
+
 def _route_variants(route_code: str, one_direction: bool = False) -> set[str]:
     """Return the route directions that should be treated as a match."""
     normalized = (route_code or "").strip().upper().replace("-", "")
