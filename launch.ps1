@@ -1,12 +1,26 @@
 param(
     # Rebuild with build_app.ps1 before launching.
-    [switch]$Build
+    [switch]$Build,
+    # Run gui.py from source with .venv instead of the built exe (current code, no build).
+    [switch]$Source
 )
 
-# Launch the locally built TravelportAuto.exe (dist\TravelportAuto).
+# Launch the locally built TravelportAuto.exe (dist\TravelportAuto),
+# or with -Source, the GUI straight from the working tree.
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+if ($Source) {
+    $python = Join-Path $repoRoot ".venv\Scripts\python.exe"
+    if (-not (Test-Path $python)) {
+        Write-Error "No virtual environment at .venv. Create it: py -3.12 -m venv .venv; .\.venv\Scripts\python.exe -m pip install -r requirements.txt"
+        exit 1
+    }
+    Write-Host "Starting gui.py from source ($python)"
+    & $python (Join-Path $repoRoot "gui.py")
+    exit $LASTEXITCODE
+}
 $exeDir = Join-Path $repoRoot "dist\TravelportAuto"
 $exe = Join-Path $exeDir "TravelportAuto.exe"
 

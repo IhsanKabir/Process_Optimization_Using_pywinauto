@@ -91,6 +91,7 @@ from route_filters import (  # noqa: F401
     _parse_requested_routes,
     _resolve_explicit_airline_codes,
     _route_variants,
+    parse_airline_list,
     parse_route_pairs,
     select_pair_commands,
 )
@@ -1077,6 +1078,15 @@ def main(prebuilt_args=None, stop_event=None):
         help="Filter to specific airline(s), comma-separated (e.g. BG or BG,BS)",
     )
     arg_parser.add_argument(
+        "--class-airlines",
+        type=str,
+        help=(
+            "Airline(s) pre-filtered on the report's Fare By Class sheet, "
+            "comma-separated (e.g. BS,BG). Blank shows every airline; the "
+            "filter can be changed in Excel afterwards."
+        ),
+    )
+    arg_parser.add_argument(
         "--pairs",
         type=str,
         help=(
@@ -1220,6 +1230,13 @@ def main(prebuilt_args=None, stop_event=None):
 
     use_tqdm = _should_use_tqdm(getattr(args, "_gui_mode", False))
 
+    # Airlines pre-filtered on the Fare By Class sheet (blank = all).
+    try:
+        args.class_airlines = parse_airline_list(getattr(args, "class_airlines", None))
+    except ValidationError as e:
+        logger.error(f"  Fare By Class airlines: {e}")
+        sys.exit(1)
+
     # CLI-only: install a global ESC watcher so users can abort without the GUI.
     # The GUI installs its own listener already, so skip when it drives the run.
     if not getattr(args, "_gui_mode", False):
@@ -1325,6 +1342,7 @@ def main(prebuilt_args=None, stop_event=None):
             changes=None,
             config=config,
             taxes_expected=False,  # quick paste carries FD text only
+            class_airlines=getattr(args, "class_airlines", ()),
         )
 
         # Record to Database
@@ -1705,6 +1723,7 @@ def main(prebuilt_args=None, stop_event=None):
                         taxes_expected=not getattr(args, "only_fd", False),
                         return_legs_expected=not getattr(args, "one_direction", False),
                         no_fare_routes=no_fare_routes,
+                        class_airlines=getattr(args, "class_airlines", ()),
                     )
                 logger.info(f"  [PARTIAL] Partial report saved: {result}")
                 return result
@@ -2899,6 +2918,7 @@ def main(prebuilt_args=None, stop_event=None):
             taxes_expected=not getattr(args, "only_fd", False),
             return_legs_expected=not getattr(args, "one_direction", False),
             no_fare_routes=no_fare_routes,
+            class_airlines=getattr(args, "class_airlines", ()),
         )
 
         # Merge FTAX if enabled
