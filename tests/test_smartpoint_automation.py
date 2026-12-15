@@ -57,6 +57,7 @@ def test_connect_falls_back_to_visible_galileo_desktop_alias(monkeypatch):
 
     monkeypatch.setattr(spa, "_PWApp", FakeApp)
     monkeypatch.setattr(spa, "Desktop", FakeDesktop)
+    monkeypatch.setattr(spa, "list_top_level_windows", lambda: [])
 
     automation = SmartpointAutomation()
 

@@ -17,6 +17,7 @@ from pywinauto import keyboard as _pw_kb
 from pywinauto import mouse as _pw_mouse
 from pywinauto.application import Application as _PWApp
 from clipboard_util import clipboard_paste, clipboard_copy
+from window_finder import list_top_level_windows, pick_window_by_title
 
 try:
     import pyautogui as _real_pyautogui
@@ -340,10 +341,50 @@ class SmartpointAutomation:
 
         return any(hint in normalized for hint in _SMARTPOINT_WINDOW_HINTS)
 
+    def _connect_by_window_title(self, titles: list[str]) -> bool:
+        """Find Smartpoint by window title alone, then attach by handle.
+
+        Reads titles with plain Win32 calls, so a frozen program elsewhere
+        cannot stall the search the way a UI Automation scan can. Returns
+        False (and leaves the slower strategies to run) when no title
+        matches or the attach fails.
+        """
+        try:
+            match = pick_window_by_title(
+                list_top_level_windows(), titles, self._is_self_window
+            )
+        except Exception as exc:
+            self.logger.debug(f"    Window-title scan failed: {exc}")
+            return False
+        if match is None:
+            self.logger.info(
+                "  No Smartpoint window title found; trying slower searches..."
+            )
+            return False
+
+        found, matched_title = match
+        self.logger.info(f"  Found Smartpoint window by title: '{found.title}'")
+        try:
+            app = _PWApp(backend="uia").connect(handle=found.handle, timeout=0.5)
+            candidate = app.window(handle=found.handle)
+            if not candidate.exists():
+                return False
+        except Exception as exc:
+            self.logger.debug(f"    Attach by handle failed: {exc}")
+            return False
+
+        self.window = candidate
+        self.window_title = matched_title
+        self.connected = True
+        self.logger.info(f"  Successfully connected to Smartpoint ({found.title}).")
+        return True
+
     def connect(self) -> bool:
         """Connect to the running instance of Smartpoint.
 
-        Uses four complementary strategies so it works across all Smartpoint
+        First looks the window up by title with plain Win32 calls
+        (``_connect_by_window_title``). If that finds nothing, it falls
+        back to four complementary strategies so it works across all Smartpoint
         versions and Windows configurations:
 
         1. Application.connect(title_re=...)  substring / regex match against
@@ -370,6 +411,9 @@ class SmartpointAutomation:
             if t not in seen:
                 seen.add(t)
                 titles_to_try.append(t)
+
+        if self._connect_by_window_title(titles_to_try):
+            return True
 
         desktop = Desktop(backend="uia")
 

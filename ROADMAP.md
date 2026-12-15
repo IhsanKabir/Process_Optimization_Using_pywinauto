@@ -283,6 +283,12 @@ pyautogui.FailSafeException: PyAutoGUI fail-safe triggered from mouse moving to 
 
 These are done and live on `main` so the next reader knows not to re-open them:
 
+- **v1.5.38 (2026-12-15):** connecting to Smartpoint first finds its window by
+  title with plain Win32 calls (`window_finder.py`, `InternalGetWindowText`) and
+  attaches by handle. The UI Automation title search asked every window for its
+  name, so one frozen program ("Not Responding") made the connect take 91 s and
+  later steps crawl; the title scan takes ~0.04 s and the attach ~0.2 s. The old
+  UI Automation strategies still run if no title matches.
 - **v1.5.37 (2026-12-15):** the Previous Rates file for Currency Rate mode is read
   block by block: a sheet laid out like the Currency Rate report ("Current Date"
   in A-B, "Previous Date" in D-E) used to give "No valid rates found" because
