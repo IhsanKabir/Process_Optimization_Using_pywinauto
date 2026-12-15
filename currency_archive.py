@@ -250,7 +250,7 @@ def import_previous_rates(path: str, snapshot_date: date) -> RateSnapshot:
     elif ext == ".csv":
         rates, usd_last_changed = _read_csv_rates(path)
     elif ext in (".xlsx", ".xlsm"):
-        rates, usd_last_changed = _read_xlsx_rates(path)
+        rates, usd_last_changed = _read_xlsx_rates(path, snapshot_date)
     else:
         raise ValueError(f"Unsupported file type: {ext} (expected .json, .csv, .xlsx)")
 
@@ -320,37 +320,66 @@ def _read_csv_rates(path: str) -> tuple[dict, Optional[date]]:
     return rates, usd_last_changed
 
 
-def _read_xlsx_rates(path: str) -> tuple[dict, Optional[date]]:
+def _read_xlsx_rates(
+    path: str, snapshot_date: Optional[date] = None
+) -> tuple[dict, Optional[date]]:
+    """Rates from a sheet of "Currency | Rate" columns.
+
+    A sheet can hold several such blocks side by side, like the Currency Rate
+    report ("Current Date" in A-B, "Previous Date" in D-E). The block dated
+    ``snapshot_date`` is used; otherwise the first block that has rates.
+    """
     try:
         from openpyxl import load_workbook
     except ImportError as exc:
         raise RuntimeError("openpyxl required to import XLSX rates") from exc
 
     wb = load_workbook(path, read_only=True, data_only=True)
-    ws = wb.active
+    try:
+        rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
+    finally:
+        wb.close()
+
+    blocks = [_read_rate_block(rows, col) for col in _currency_columns(rows)]
+    blocks = [b for b in blocks if b["rates"]]
+    if not blocks:
+        return {}, None
+    chosen = next(
+        (b for b in blocks if snapshot_date and b["date"] == snapshot_date),
+        blocks[0],
+    )
+    return chosen["rates"], chosen["usd_last_changed"]
+
+
+def _is_rate_header(value) -> bool:
+    text = " ".join(str(value or "").split()).lower()
+    return text in ("currency", "rate", "exchange rate to bdt")
+
+
+def _currency_columns(rows) -> list:
+    """Columns that start a Currency/Rate block (column A when no header)."""
+    for row in rows:
+        cols = [
+            i
+            for i, v in enumerate(row)
+            if " ".join(str(v or "").split()).lower() == "currency"
+        ]
+        if cols:
+            return cols
+    return [0]
+
+
+def _read_rate_block(rows, col) -> dict:
     rates: dict = {}
     usd_last_changed: Optional[date] = None
-    rows_iter = ws.iter_rows(values_only=True)
-    try:
-        first = next(rows_iter)
-    except StopIteration:
-        return rates, None
-
-    def _is_header(cells) -> bool:
-        return any(
-            isinstance(v, str)
-            and v.strip().lower() in ("currency", "rate", "exchange rate to bdt")
-            for v in cells
-            if v is not None
-        )
-
-    data_rows = list(rows_iter) if _is_header(first) else [first, *rows_iter]
-    for row in data_rows:
-        if not row:
+    block_date: Optional[date] = None
+    for row in rows:
+        cur_cell = row[col] if len(row) > col else None
+        rate_cell = row[col + 1] if len(row) > col + 1 else None
+        if isinstance(cur_cell, datetime) and block_date is None:
+            block_date = cur_cell.date()
             continue
-        cur_cell = row[0]
-        rate_cell = row[1] if len(row) > 1 else None
-        if cur_cell is None or rate_cell is None:
+        if cur_cell is None or rate_cell is None or _is_rate_header(cur_cell):
             continue
         cur_raw = str(cur_cell).strip().upper()
         cur = cur_raw.split()[-1] if cur_raw else ""
@@ -362,7 +391,7 @@ def _read_xlsx_rates(path: str) -> tuple[dict, Optional[date]]:
         rates[cur] = rate_val
         if cur == "USD" and usd_last_changed is None:
             usd_last_changed = _parse_bracket_date(rate_cell)
-    return rates, usd_last_changed
+    return {"rates": rates, "date": block_date, "usd_last_changed": usd_last_changed}
 
 
 def _coerce_rate_map(raw: dict) -> dict:

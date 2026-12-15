@@ -283,6 +283,12 @@ pyautogui.FailSafeException: PyAutoGUI fail-safe triggered from mouse moving to 
 
 These are done and live on `main` so the next reader knows not to re-open them:
 
+- **v1.5.37 (2026-12-15):** the Previous Rates file for Currency Rate mode is read
+  block by block: a sheet laid out like the Currency Rate report ("Current Date"
+  in A-B, "Previous Date" in D-E) used to give "No valid rates found" because
+  only A-B was read. The block dated the previous day wins, else the first block
+  with rates (`currency_archive._read_xlsx_rates`). A run that stops on an error
+  now shows "✗ Stopped: <reason>" and a pop-up instead of "Finished".
 - **v1.5.36 (2026-11-23):** the gross-check note names the date FS priced
   ("FS priced I for 02DEC at BDT 57,118; today's I fare gives BDT 43,528"): the
   report's fares are FD's for travel today, FS prices ~30 days out, and the 15

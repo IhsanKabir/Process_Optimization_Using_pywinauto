@@ -42,6 +42,9 @@ class _QueueHandler(logging.Handler):
 
     def emit(self, record):
         self.q.put(("log", self.format(record)))
+        if record.levelno >= logging.ERROR:
+            # Shown in the status line if the run ends without a report.
+            self.q.put(("error", record.getMessage().strip()))
 
 
 class _StdoutRedirect:
@@ -497,7 +500,7 @@ def _check_for_update(current_version: str) -> dict | None:
 
 
 class TravelportGUI:
-    VERSION = "v1.5.36"
+    VERSION = "v1.5.37"
 
     # Step labels shown in the step indicator
     STEPS = ["Setup", "Connect", "Extracting", "Report"]
@@ -1615,6 +1618,8 @@ class TravelportGUI:
                 kind, payload = self.log_queue.get_nowait()
                 if kind == "log":
                     self._handle_log(payload)
+                elif kind == "error":
+                    self._last_error = payload
                 elif kind == "done":
                     self._on_done(payload)
                 elif kind == "feedback_done":
@@ -2354,6 +2359,7 @@ class TravelportGUI:
         if self._run_thread and self._run_thread.is_alive():
             return
         self._run_overrides = dict(overrides or {})
+        self._last_error = None
         mode = self.mode_var.get()
         problems = (
             []
@@ -3390,6 +3396,11 @@ class TravelportGUI:
             self.status_label.configure(
                 text="Stopped - no data captured yet", fg="#b73632"
             )
+        elif getattr(self, "_last_error", None):
+            self.status_label.configure(
+                text=f"✗ Stopped: {self._last_error}", fg="#b73632"
+            )
+            messagebox.showerror("TravelportAuto - Run stopped", self._last_error)
         else:
             self.status_label.configure(text="Finished", fg="#555")
 
