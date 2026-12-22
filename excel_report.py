@@ -1037,8 +1037,12 @@ def generate_report(
     taxes_expected: bool = True,
     return_legs_expected: bool = True,
     no_fare_routes=(),
+    class_airlines=(),
 ) -> str:
     """Generate Excel fare report grouped by international destination.
+
+    ``class_airlines`` are the airline codes pre-filtered on the Fare By Class
+    sheet (blank = every airline); the user can change the filter in Excel.
 
     ``taxes_expected`` is False for runs that never fetch FS tax details
     (--only-fd, quick paste); missing taxes are then not flagged for re-run.
@@ -1141,6 +1145,20 @@ def generate_report(
             no_fare_routes=no_fare_routes,
         )
         _auto_fit_columns(ws_ind)
+
+        # ── Fare By Class sheet (flat, filterable, plain numbers) ──
+        # Imported here: fare_by_class_report imports this module's helpers.
+        from fare_by_class_report import FARE_BY_CLASS_SHEET, write_fare_by_class_sheet
+
+        write_fare_by_class_sheet(
+            wb.create_sheet(FARE_BY_CLASS_SHEET),
+            all_route_data,
+            airline_names,
+            rbd_sort_order,
+            domestic_airports,
+            selected_airlines=class_airlines,
+            no_fare_routes=no_fare_routes,
+        )
 
     # ── Currency Conversion Sheet ───────────────────────
     ws_cur = wb.create_sheet("Currency Conversion")
@@ -1407,6 +1425,58 @@ def _return_leg_gaps(all_route_data, route_key, rates=None):
         f"return leg {route}: {g}"
         for g in _leg_tax_gaps(all_route_data[return_key], rates)
     ]
+
+
+def _leg_completeness(route_key, route_info, all_route_data, rates, no_fare_routes=()):
+    """(one-way figures computable, RT gross computable, what is missing).
+
+    A figure is only shown when every input is present. A return route that
+    Smartpoint showed no fares for gives no RT gross and nothing to re-run.
+    """
+    leg_gaps = _leg_tax_gaps(route_info, rates)
+    return_key = _return_route_key(route_key)
+    if return_key in no_fare_routes and return_key not in all_route_data:
+        return (not leg_gaps, False, leg_gaps)
+    return_gaps = [] if leg_gaps else _return_leg_gaps(all_route_data, route_key, rates)
+    return (not leg_gaps, not leg_gaps and not return_gaps, leg_gaps + return_gaps)
+
+
+def _leg_bdt_charges(route_key, route_info, all_route_data):
+    """BDT amounts added to this leg's fares: (YQ+YR, OW tax, RT tax).
+
+    OW tax = TAXES + Q. Q sits inside the fare, not in TAXES, and is added
+    once per ticket so gross matches Smartpoint's TOT.
+    RT tax = both legs' government taxes + 2 x this leg's YQ/YR + Q: carrier
+    charges follow where the ticket starts, so the return one-way's own YQ/YR
+    (priced from the other end) is swapped for this leg's. Verified on FZ
+    DXB-DAC-DXB: 4,545 + 10,087 + 2 x 5,684 = TAXES 26,000.
+    compute_rt_tax_total also strips origin-sensitive taxes (India K3) not due
+    on the RT journey.
+    """
+    fs_taxes = _route_fs_taxes(route_info)
+    yq_ow = float(fs_taxes.get("yq_charge") or 0) + float(
+        fs_taxes.get("yr_charge") or 0
+    )
+    q_bdt = _q_in_bdt(fs_taxes)
+    tax_ow = float(fs_taxes.get("total_taxes") or 0) + q_bdt
+
+    inbound_taxes: dict = {}
+    outbound_origin = ""
+    return_key = _return_route_key(route_key)
+    if return_key:
+        outbound_origin = route_key.split("_", 1)[1].split("-", 1)[0]
+        inbound_taxes = _route_fs_taxes(all_route_data.get(return_key, {}))
+
+    return_charges = float(inbound_taxes.get("yq_charge") or 0) + float(
+        inbound_taxes.get("yr_charge") or 0
+    )
+    tax_rt = (
+        compute_rt_tax_total(outbound_origin, fs_taxes, inbound_taxes)
+        - return_charges
+        + yq_ow
+        + q_bdt
+    )
+    return yq_ow, tax_ow, tax_rt
 
 
 def _collect_missing_tax_routes(
@@ -1963,20 +2033,12 @@ def _write_individual_tables_sheet(
         # (one-way columns computable, RT columns computable, what is missing).
         # A figure is only shown when every input is present; otherwise its
         # columns stay out and the title says what to re-run.
-        table_specs = []
-        for _airline, _domestic, _route_key, route_info in entries:
-            leg_gaps = _leg_tax_gaps(route_info, rates)
-            return_key = _return_route_key(_route_key)
-            if return_key in no_fare_routes and return_key not in all_route_data:
-                # No fares to fly back on: no RT Gross, nothing to re-run.
-                table_specs.append((not leg_gaps, False, leg_gaps))
-                continue
-            return_gaps = (
-                [] if leg_gaps else _return_leg_gaps(all_route_data, _route_key, rates)
+        table_specs = [
+            _leg_completeness(
+                _route_key, route_info, all_route_data, rates, no_fare_routes
             )
-            table_specs.append(
-                (not leg_gaps, not leg_gaps and not return_gaps, leg_gaps + return_gaps)
-            )
+            for _airline, _domestic, _route_key, route_info in entries
+        ]
         table_widths = [
             FD_TABLE_WIDTH + (3 if has_ow else 0) + (1 if has_rt else 0)
             for has_ow, has_rt, _gaps in table_specs
@@ -2221,36 +2283,10 @@ def _write_individual_tables_sheet(
             #   RT gross   = RT + (G + G_ret - K3 + 2*(YQ + YR) + Q) / R  (DAC: BDT)
             #   (G = government taxes = T - YQ - YR; Q = this leg's, once)
             exchange_rate = _fare_rate(route_info, rates)
-            yq_ow = float(yq_charge) + float(yr_charge)
-            q_bdt = _q_in_bdt(fs_taxes)
-            tax_ow = float(fs_taxes.get("total_taxes") or 0) + q_bdt
-
-            inbound_taxes: dict = {}
-            outbound_origin = ""
-            parts = route_key.split("_", 1)
-            if len(parts) == 2 and "-" in parts[1]:
-                origin, dest = parts[1].split("-", 1)
-                outbound_origin = origin
-                inbound_key = f"{parts[0]}_{dest}-{origin}"
-                inbound_info = all_route_data.get(inbound_key, {})
-                inbound_taxes = inbound_info.get("fs_taxes", {}) or {}
-
+            yq_ow, tax_ow, tax_rt = _leg_bdt_charges(
+                route_key, route_info, all_route_data
+            )
             yq_rt = yq_ow * 2
-            # RT taxes = both legs' government taxes + 2 x this leg's YQ/YR:
-            # carrier charges follow where the ticket starts, so the return
-            # one-way's own YQ/YR (priced from the other end) is swapped for
-            # this leg's. Verified on FZ DXB-DAC-DXB: 4,545 + 10,087 +
-            # 2 x 5,684 = TAXES 26,000. compute_rt_tax_total also strips
-            # origin-sensitive taxes (India K3) not due on the RT journey.
-            return_charges = float(inbound_taxes.get("yq_charge") or 0) + float(
-                inbound_taxes.get("yr_charge") or 0
-            )
-            tax_rt = (
-                compute_rt_tax_total(outbound_origin, fs_taxes, inbound_taxes)
-                - return_charges
-                + yq_ow
-                + q_bdt
-            )
             # YQ+YR converted from BDT into the fare's base currency.
             yq_ow_in_base = (yq_ow / exchange_rate) if exchange_rate else 0
             yq_rt_in_base = (yq_rt / exchange_rate) if exchange_rate else 0
